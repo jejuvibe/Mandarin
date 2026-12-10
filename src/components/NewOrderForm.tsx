@@ -1,7 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { Sparkles, Users, Plus, Minus, ArrowLeft, Save, AlertCircle, RefreshCw, Check, MessageSquare } from 'lucide-react';
+import {
+  Sparkles,
+  Users,
+  Plus,
+  Minus,
+  ArrowLeft,
+  Save,
+  AlertCircle,
+  RefreshCw,
+  Check,
+  MessageSquare,
+  CheckCheck,
+  Trash2,
+  Calendar,
+} from 'lucide-react';
 import { AppSettings, Customer, Order, OrderItem, OrderStatus, ParsedOrderData } from '../types';
-import { parseKoreanOrderMessage } from '../utils/textParser';
+import { parseKoreanOrderMessage, parseMultipleKoreanOrderMessages } from '../utils/textParser';
 import { SmartPasteModal } from './SmartPasteModal';
 import { useToast } from './Toast';
 
@@ -11,6 +25,7 @@ interface NewOrderFormProps {
   editingOrder?: Order | null;
   initialCustomer?: Customer | null;
   onSaveOrder: (order: Order, updatedPricing?: { price5kg: number; price10kg: number }) => void;
+  onSaveMultipleOrders?: (orders: Order[], updatedPricing?: { price5kg: number; price10kg: number }) => void;
   onCancel: () => void;
   onOpenPreOrderModal?: () => void;
 }
@@ -21,6 +36,7 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
   editingOrder,
   initialCustomer,
   onSaveOrder,
+  onSaveMultipleOrders,
   onCancel,
   onOpenPreOrderModal,
 }) => {
@@ -143,10 +159,27 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
   const netProfit = calculatedProductTotal - shippingCost - calculatedBoxCost;
   const profitMargin = calculatedProductTotal > 0 ? Math.round((netProfit / calculatedProductTotal) * 100) : 0;
 
+  interface MultiOrderDraft {
+    id: string;
+    selected: boolean;
+    customerName: string;
+    phone: string;
+    address: string;
+    postalCode?: string;
+    memo?: string;
+    qty10kg: number;
+    qty5kg: number;
+  }
+
   const [rawPastedText, setRawPastedText] = useState('');
   const [parsedSummary, setParsedSummary] = useState('');
+  const [multiOrders, setMultiOrders] = useState<MultiOrderDraft[]>([]);
+  const [batchStatus, setBatchStatus] = useState<OrderStatus>('order_received');
+  const [batchDispatchDate, setBatchDispatchDate] = useState<string>(
+    new Date().toISOString().slice(0, 10)
+  );
 
-  // Handle Smart Parse Applied
+  // Handle Smart Parse Applied for single order
   const handleApplyParsedData = (data: ParsedOrderData) => {
     if (data.customerName) setCustomerName(data.customerName);
     if (data.phone) setPhone(data.phone);
@@ -164,9 +197,34 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
     setRawPastedText(text);
     if (!text.trim()) {
       setParsedSummary('');
+      setMultiOrders([]);
       return;
     }
-    const data = parseKoreanOrderMessage(text);
+
+    const parsedList = parseMultipleKoreanOrderMessages(text);
+
+    if (parsedList.length >= 2) {
+      const drafts: MultiOrderDraft[] = parsedList.map((p, idx) => ({
+        id: `DRAFT-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
+        selected: true,
+        customerName: p.customerName || '',
+        phone: p.phone || '',
+        address: p.address || '',
+        postalCode: p.postalCode,
+        memo: p.memo,
+        qty10kg: p.detected10kg !== undefined ? p.detected10kg : (p.detected5kg !== undefined ? 0 : 1),
+        qty5kg: p.detected5kg !== undefined ? p.detected5kg : 0,
+      }));
+
+      setMultiOrders(drafts);
+      setParsedSummary(`🎉 다중 주문 감지: 총 ${drafts.length}건의 주문 주소가 발견되었습니다. 아래 목록에서 확인하고 일괄 등록하세요!`);
+      showToast(`총 ${drafts.length}건의 주문 주소가 감지되었습니다! 확인 후 일괄 등록하세요.`, 'success');
+      return;
+    }
+
+    // Single order
+    setMultiOrders([]);
+    const data = parsedList.length === 1 ? parsedList[0] : parseKoreanOrderMessage(text);
     handleApplyParsedData(data);
     const summaryItems: string[] = [];
     if (data.customerName) summaryItems.push(`성함: ${data.customerName}`);
@@ -180,6 +238,169 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
       showToast('문자 분석 완료! 주문 정보가 자동으로 채워졌습니다.', 'success');
     } else {
       setParsedSummary('입력된 텍스트에서 주문 정보를 인식 중입니다.');
+    }
+  };
+
+  const handleToggleSelect = (id: string) => {
+    setMultiOrders((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, selected: !o.selected } : o))
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    const allSelected = multiOrders.every((o) => o.selected);
+    setMultiOrders((prev) => prev.map((o) => ({ ...o, selected: !allSelected })));
+  };
+
+  const handleUpdateDraft = (
+    id: string,
+    field: keyof MultiOrderDraft,
+    val: any
+  ) => {
+    setMultiOrders((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, [field]: val } : o))
+    );
+  };
+
+  const handleDeleteDraft = (id: string) => {
+    const next = multiOrders.filter((o) => o.id !== id);
+    setMultiOrders(next);
+    if (next.length === 0) {
+      setParsedSummary('');
+      setRawPastedText('');
+    } else if (next.length === 1) {
+      handleApplyParsedData({
+        customerName: next[0].customerName,
+        phone: next[0].phone,
+        address: next[0].address,
+        postalCode: next[0].postalCode,
+        memo: next[0].memo,
+        detected10kg: next[0].qty10kg,
+        detected5kg: next[0].qty5kg,
+      });
+      setMultiOrders([]);
+      showToast('1건이 남아 일반 주문서로 자동 전환되었습니다.', 'info');
+    }
+  };
+
+  const handleAddDraft = () => {
+    setMultiOrders((prev) => [
+      ...prev,
+      {
+        id: `DRAFT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        selected: true,
+        customerName: '',
+        phone: '',
+        address: '',
+        qty10kg: 1,
+        qty5kg: 0,
+      },
+    ]);
+  };
+
+  const handleApplyAllItem = (qty10: number, qty5: number) => {
+    setMultiOrders((prev) =>
+      prev.map((o) => ({ ...o, qty10kg: qty10, qty5kg: qty5 }))
+    );
+    showToast(`모든 주문에 10kg ${qty10}박스, 5kg ${qty5}박스가 일괄 적용되었습니다.`, 'info');
+  };
+
+  const handleApplyOnlyFirstOrder = () => {
+    if (multiOrders.length > 0) {
+      const first = multiOrders[0];
+      setCustomerName(first.customerName);
+      setPhone(first.phone);
+      setAddress(first.address);
+      if (first.postalCode) setPostalCode(first.postalCode);
+      if (first.memo) setMemo(first.memo);
+      setQty10kg(first.qty10kg);
+      setQty5kg(first.qty5kg);
+      setMultiOrders([]);
+      showToast(`첫 번째 주문(${first.customerName || '1번'}) 정보를 아래 양식에 채웠습니다.`, 'success');
+    }
+  };
+
+  const handleSaveAllSelectedMultiOrders = () => {
+    const selected = multiOrders.filter((o) => o.selected);
+    if (selected.length === 0) {
+      showToast('선택된 주문이 없습니다.', 'error');
+      return;
+    }
+
+    // Validate that each order has a name and address
+    for (let i = 0; i < selected.length; i++) {
+      const ord = selected[i];
+      if (!ord.customerName.trim()) {
+        showToast(`주문 #${i + 1}의 받는 분 성함을 입력해 주세요.`, 'error');
+        return;
+      }
+      if (!ord.address.trim()) {
+        showToast(`주문 #${i + 1}(${ord.customerName})의 배송지 주소를 입력해 주세요.`, 'error');
+        return;
+      }
+      if (ord.qty10kg + ord.qty5kg <= 0) {
+        showToast(`주문 #${i + 1}(${ord.customerName})의 수량(10kg 또는 5kg)을 최소 1박스 이상 지정해 주세요.`, 'error');
+        return;
+      }
+    }
+
+    const now = new Date();
+    const datePrefix = now.toISOString().slice(0, 10).replace(/-/g, '');
+    const createdOrders: Order[] = selected.map((d, index) => {
+      const orderItems: OrderItem[] = [];
+      if (d.qty10kg > 0) {
+        orderItems.push({
+          id: `ITEM-10-${Date.now()}-${index}`,
+          type: '10kg',
+          name: '10kg',
+          quantity: d.qty10kg,
+          unitPrice: unitPrice10kg,
+        });
+      }
+      if (d.qty5kg > 0) {
+        orderItems.push({
+          id: `ITEM-5-${Date.now()}-${index}`,
+          type: '5kg',
+          name: '노지 감귤 5kg',
+          quantity: d.qty5kg,
+          unitPrice: unitPrice5kg,
+        });
+      }
+
+      const orderBoxes = d.qty10kg + d.qty5kg;
+      const orderAmount = d.qty10kg * unitPrice10kg + d.qty5kg * unitPrice5kg;
+      const orderBoxCost = d.qty10kg * boxPrice10kg + d.qty5kg * boxPrice5kg;
+      const orderShipping = orderBoxes * settings.pricing.defaultShippingCost;
+      const orderProfit = orderAmount - orderBoxCost - orderShipping;
+
+      const timestamp = new Date(now.getTime() - index * 1000).toISOString().replace('T', ' ').slice(0, 16);
+
+      return {
+        id: `ORD-${datePrefix}-${Math.floor(100 + Math.random() * 900)}`,
+        createdAt: timestamp,
+        customerName: d.customerName.trim(),
+        phone: d.phone.trim(),
+        address: d.address.trim(),
+        postalCode: d.postalCode?.trim() || undefined,
+        items: orderItems,
+        totalAmount: orderAmount,
+        shippingCost: orderShipping,
+        boxCost: orderBoxCost,
+        netProfit: orderProfit,
+        status: batchStatus,
+        dispatchDate: batchDispatchDate || now.toISOString().slice(0, 10),
+        carrier: settings.defaultCarrier || '우체국택배',
+        trackingNumber: '',
+        memo: d.memo?.trim() || undefined,
+        isPaid: batchStatus !== 'payment_pending',
+        paidAt: batchStatus !== 'payment_pending' ? timestamp : undefined,
+      };
+    });
+
+    if (onSaveMultipleOrders) {
+      onSaveMultipleOrders(createdOrders, { price5kg: unitPrice5kg, price10kg: unitPrice10kg });
+    } else {
+      createdOrders.forEach((o) => onSaveOrder(o, { price5kg: unitPrice5kg, price10kg: unitPrice10kg }));
     }
   };
 
@@ -392,6 +613,299 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
               <div className="flex items-center gap-1.5 font-medium">
                 <Check className="w-3.5 h-3.5 text-[#5c7eb1] shrink-0" />
                 <span>{parsedSummary}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Multi-Order Review and Bulk Save Panel */}
+          {multiOrders.length >= 2 && (
+            <div className="bg-slate-50/90 rounded-2xl border-2 border-emerald-300 p-3.5 sm:p-5 space-y-4 shadow-sm">
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                  <div>
+                    <h3 className="font-bold text-sm sm:text-base text-[#1b1430] flex items-center gap-1.5">
+                      다중 주문 일괄 접수 검토
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">
+                        {multiOrders.filter((o) => o.selected).length}/{multiOrders.length}건 선택됨
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      추출된 이름, 전화번호, 주소를 확인하고 수량을 선택한 후 '일괄 주문 등록하기'를 누르세요.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectAll}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-medium transition-colors cursor-pointer"
+                  >
+                    {multiOrders.every((o) => o.selected) ? '전체 해제' : '전체 선택'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyAllItem(1, 0)}
+                    className="px-2.5 py-1 rounded-lg border border-[#ecd2d2] bg-[#f7e2e2] hover:bg-[#eed7d7] text-[#264c67] font-semibold transition-colors cursor-pointer"
+                    title="모든 주문을 10kg 1박스로 변경"
+                  >
+                    전체 10kg 1박스 적용
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyAllItem(0, 1)}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-medium transition-colors cursor-pointer"
+                    title="모든 주문을 5kg 1박스로 변경"
+                  >
+                    전체 5kg 1박스 적용
+                  </button>
+                </div>
+              </div>
+
+              {/* Shared Settings */}
+              <div className="bg-white p-3 rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold text-slate-700">공통 발송예정일:</span>
+                  <input
+                    type="date"
+                    value={batchDispatchDate}
+                    onChange={(e) => setBatchDispatchDate(e.target.value)}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 font-medium text-slate-800 outline-none cursor-pointer"
+                  />
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold text-slate-700">공통 주문 상태:</span>
+                  <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setBatchStatus('order_received')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                        batchStatus === 'order_received' ? 'bg-[#5c7eb1] text-white shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      주문접수 (발송대기)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBatchStatus('payment_pending')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                        batchStatus === 'payment_pending' ? 'bg-rose-600 text-white shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      입금대기
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Order Cards List */}
+              <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
+                {multiOrders.map((draft, idx) => (
+                  <div
+                    key={draft.id}
+                    className={`p-3 sm:p-3.5 rounded-xl border transition-all ${
+                      draft.selected
+                        ? 'bg-white border-slate-300 shadow-2xs'
+                        : 'bg-slate-100/70 border-slate-200 opacity-60'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      {/* Checkbox & Order Index */}
+                      <div className="flex items-center gap-1.5 pt-1.5">
+                        <input
+                          type="checkbox"
+                          checked={draft.selected}
+                          onChange={() => handleToggleSelect(draft.id)}
+                          className="w-4 h-4 rounded text-[#5c7eb1] focus:ring-[#62a4bc] cursor-pointer"
+                        />
+                        <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                      </div>
+
+                      {/* Main Fields Grid */}
+                      <div className="flex-1 space-y-2">
+                        {/* Row 1: Name & Phone */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                              받는 분 성함 <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={draft.customerName}
+                              onChange={(e) => handleUpdateDraft(draft.id, 'customerName', e.target.value)}
+                              placeholder="받는 분 성함"
+                              className="w-full px-2.5 py-1.5 text-xs sm:text-sm font-bold text-slate-900 rounded-lg border border-slate-200 focus:outline-hidden focus:border-[#62a4bc] bg-slate-50/50 focus:bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                              휴대전화
+                            </label>
+                            <input
+                              type="text"
+                              value={draft.phone}
+                              onChange={(e) => handleUpdateDraft(draft.id, 'phone', e.target.value)}
+                              placeholder="010-XXXX-XXXX"
+                              className="w-full px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-900 rounded-lg border border-slate-200 focus:outline-hidden focus:border-[#62a4bc] bg-slate-50/50 focus:bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Row 2: Address */}
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                            배송지 주소 <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={draft.address}
+                            onChange={(e) => handleUpdateDraft(draft.id, 'address', e.target.value)}
+                            placeholder="배송지 전체 주소 입력"
+                            className="w-full px-2.5 py-1.5 text-xs sm:text-sm text-slate-900 rounded-lg border border-slate-200 focus:outline-hidden focus:border-[#62a4bc] bg-slate-50/50 focus:bg-white"
+                          />
+                        </div>
+
+                        {/* Row 3: Citrus Quantity Steppers & Price */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 text-xs">
+                          {/* 10kg & 5kg Quantities */}
+                          <div className="flex items-center gap-3 flex-wrap">
+                            {/* 10kg */}
+                            <div className="inline-flex items-center gap-1.5 bg-[#f7e2e2]/70 px-2 py-1 rounded-lg border border-[#ecd2d2]">
+                              <span className="font-bold text-[#1f3d59] text-[11px]">10kg:</span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateDraft(draft.id, 'qty10kg', Math.max(0, draft.qty10kg - 1))}
+                                  className="w-5 h-5 rounded bg-white hover:bg-slate-200 text-slate-700 flex items-center justify-center font-bold cursor-pointer"
+                                >
+                                  -
+                                </button>
+                                <span className="w-6 text-center font-mono font-bold text-xs">{draft.qty10kg}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateDraft(draft.id, 'qty10kg', draft.qty10kg + 1)}
+                                  className="w-5 h-5 rounded bg-white hover:bg-slate-200 text-slate-700 flex items-center justify-center font-bold cursor-pointer"
+                                >
+                                  +
+                                </button>
+                                <span className="text-[10px] text-slate-500">박스</span>
+                              </div>
+                            </div>
+
+                            {/* 5kg */}
+                            <div className="inline-flex items-center gap-1.5 bg-slate-100 px-2 py-1 rounded-lg border border-slate-200">
+                              <span className="font-bold text-slate-700 text-[11px]">5kg:</span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateDraft(draft.id, 'qty5kg', Math.max(0, draft.qty5kg - 1))}
+                                  className="w-5 h-5 rounded bg-white hover:bg-slate-200 text-slate-700 flex items-center justify-center font-bold cursor-pointer"
+                                >
+                                  -
+                                </button>
+                                <span className="w-6 text-center font-mono font-bold text-xs">{draft.qty5kg}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateDraft(draft.id, 'qty5kg', draft.qty5kg + 1)}
+                                  className="w-5 h-5 rounded bg-white hover:bg-slate-200 text-slate-700 flex items-center justify-center font-bold cursor-pointer"
+                                >
+                                  +
+                                </button>
+                                <span className="text-[10px] text-slate-500">박스</span>
+                              </div>
+                            </div>
+
+                            {/* Order Amount Preview */}
+                            <span className="font-mono font-bold text-[#5c7eb1] text-xs">
+                              {(draft.qty10kg * unitPrice10kg + draft.qty5kg * unitPrice5kg).toLocaleString()}원
+                            </span>
+                          </div>
+
+                          {/* Delete row */}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteDraft(draft.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                            title="이 주문 행 삭제"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Add Manual Row button */}
+              <div className="flex justify-start">
+                <button
+                  type="button"
+                  onClick={handleAddDraft}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 rounded-lg border border-slate-300 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>주문 1건 직접 추가하기</span>
+                </button>
+              </div>
+
+              {/* Multi-Order Action & Total Bar */}
+              <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-2xs space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs sm:text-sm">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-slate-900">
+                      총 {multiOrders.filter((o) => o.selected).length}건 선택됨
+                    </span>
+                    <span className="text-slate-400">|</span>
+                    <span className="text-slate-600">
+                      10kg {multiOrders.filter((o) => o.selected).reduce((sum, o) => sum + o.qty10kg, 0)}박스, 5kg {multiOrders.filter((o) => o.selected).reduce((sum, o) => sum + o.qty5kg, 0)}박스
+                    </span>
+                  </div>
+                  <div className="font-bold text-base sm:text-lg text-[#1f3d59] font-mono">
+                    합계: {multiOrders
+                      .filter((o) => o.selected)
+                      .reduce((sum, o) => sum + (o.qty10kg * unitPrice10kg + o.qty5kg * unitPrice5kg), 0)
+                      .toLocaleString()}원
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={handleSaveAllSelectedMultiOrders}
+                    disabled={multiOrders.filter((o) => o.selected).length === 0}
+                    className="flex-1 inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-sm sm:text-base shadow-sm transition-all cursor-pointer"
+                  >
+                    <CheckCheck className="w-5 h-5" />
+                    <span>
+                      선택한 {multiOrders.filter((o) => o.selected).length}건 일괄 주문 등록하기
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleApplyOnlyFirstOrder}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                    title="첫 번째 주문만 아래 1건 양식으로 가져오기"
+                  >
+                    첫 번째 1건만 양식에 채우기
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMultiOrders([]);
+                      setRawPastedText('');
+                      setParsedSummary('');
+                    }}
+                    className="px-3 py-2.5 rounded-xl text-slate-400 hover:text-slate-600 text-xs transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    다중목록 닫기
+                  </button>
+                </div>
               </div>
             </div>
           )}

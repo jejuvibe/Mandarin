@@ -283,6 +283,111 @@ function TangerineAppContent() {
     setCurrentTab('orders');
   };
 
+  const handleSaveMultipleOrders = (
+    savedOrders: Order[],
+    updatedPricing?: { price5kg: number; price10kg: number }
+  ) => {
+    if (!savedOrders || savedOrders.length === 0) return;
+
+    // 1. Prepend all new orders to state
+    const nextOrders = [...savedOrders, ...orders];
+    setOrders(nextOrders);
+
+    // Sync to Firebase if configured
+    if (isFirebaseConfigured()) {
+      savedOrders.forEach((o) => {
+        saveOrderToDb(o).then((r) => r && checkFirebasePermissionError(r.error));
+      });
+    }
+
+    // 2. Remember latest unit prices if provided
+    if (updatedPricing) {
+      setSettings((prev) => {
+        const nextSettings = {
+          ...prev,
+          pricing: {
+            ...prev.pricing,
+            price5kg: updatedPricing.price5kg,
+            price10kg: updatedPricing.price10kg,
+          },
+        };
+        if (isFirebaseConfigured()) {
+          saveSettingsToDb(nextSettings).then((r) => r && checkFirebasePermissionError(r.error));
+        }
+        return nextSettings;
+      });
+    }
+
+    // 3. Update customer address book for all saved orders
+    setCustomers((prev) => {
+      let currentList = [...prev];
+      for (const order of savedOrders) {
+        const cleanPhone = order.phone.replace(/[^0-9]/g, '');
+        const existingIdx = currentList.findIndex(
+          (c) =>
+            (cleanPhone && c.phone.replace(/[^0-9]/g, '') === cleanPhone) ||
+            (c.name === order.customerName &&
+              cleanPhone.length > 8 &&
+              c.phone.replace(/[^0-9]/g, '').slice(-8) === cleanPhone.slice(-8))
+        );
+
+        const custOrders = nextOrders.filter((o) => {
+          const oPhone = o.phone.replace(/[^0-9]/g, '');
+          return (
+            (cleanPhone && oPhone && oPhone === cleanPhone) ||
+            o.customerName === order.customerName
+          );
+        });
+        const accurateTotalSpent = custOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+        const accurateOrderCount = custOrders.length;
+
+        if (existingIdx >= 0) {
+          const existing = currentList[existingIdx];
+          const updatedCustomer: Customer = {
+            ...existing,
+            name: order.customerName,
+            phone: order.phone,
+            address: order.address,
+            orderCount: accurateOrderCount,
+            totalSpent: accurateTotalSpent,
+            lastOrderedAt: order.createdAt.slice(0, 10),
+            notes: order.memo
+              ? existing.notes
+                ? `${existing.notes} / ${order.memo}`
+                : order.memo
+              : existing.notes,
+          };
+          currentList[existingIdx] = updatedCustomer;
+          if (isFirebaseConfigured()) {
+            saveCustomerToDb(updatedCustomer).then((r) => r && checkFirebasePermissionError(r.error));
+          }
+        } else {
+          const newCustomer: Customer = {
+            id: `CUST-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+            name: order.customerName,
+            phone: order.phone,
+            address: order.address,
+            orderCount: accurateOrderCount,
+            totalSpent: accurateTotalSpent,
+            lastOrderedAt: order.createdAt.slice(0, 10),
+            notes: order.memo,
+          };
+          if (isFirebaseConfigured()) {
+            saveCustomerToDb(newCustomer).then((r) => r && checkFirebasePermissionError(r.error));
+          }
+          currentList = [newCustomer, ...currentList];
+        }
+      }
+      return currentList;
+    });
+
+    // 4. Reset editing state & navigate to orders tab
+    setEditingOrder(null);
+    setSelectedCustomerForOrder(null);
+    setCurrentTab('orders');
+    showToast(`총 ${savedOrders.length}건의 주문이 일괄 접수되었습니다!`, 'success');
+  };
+
   const handleDeleteOrder = (orderId: string) => {
     const deletedOrder = orders.find((o) => o.id === orderId);
     const nextOrders = orders.filter((o) => o.id !== orderId);
@@ -552,6 +657,7 @@ function TangerineAppContent() {
             editingOrder={editingOrder}
             initialCustomer={selectedCustomerForOrder}
             onSaveOrder={handleSaveOrder}
+            onSaveMultipleOrders={handleSaveMultipleOrders}
             onCancel={() => {
               setEditingOrder(null);
               setSelectedCustomerForOrder(null);

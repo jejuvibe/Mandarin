@@ -116,7 +116,8 @@ export function parseKoreanOrderMessage(rawText: string): ParsedOrderData {
   if (!rawDetectedAddress) {
     for (const line of lines) {
       const strippedLine = line
-        .replace(phoneRegex, '')
+        .replace(/(?:01[016789]|02|0[3-6][1-5])[-.\s]?\d{3,4}[-.\s]?\d{4}/g, '')
+        .replace(/01[016789]\d{7,8}/g, '')
         .replace(/(?:우편번호\s*[:：]?\s*|[\[\(])?\d{5}[\]\)]?/g, '')
         .trim();
 
@@ -126,10 +127,14 @@ export function parseKoreanOrderMessage(rawText: string): ParsedOrderData {
           strippedLine.includes(`${region}시`) ||
           strippedLine.includes(`${region}도`)
       );
-      const hasRoadOrJibeon = /(?:시|군|구|읍|면|동|리|로|길|대로)\b/.test(strippedLine);
-      const hasBuildingOrApartment = /\d+[-~]\d+|\d+번지|\d+동|\d+호|아파트|빌라|마을|맨션|타워|주택|층/.test(strippedLine);
+      const hasRoadOrJibeon = /(?:시|군|구|읍|면|동|리|로|길|대로)(?:[\s0-9,.-]|$)/.test(strippedLine);
+      const hasBuildingOrApartment = /\d+[-~]\d+|\d+번지|\d+동|\d+호|아파트|빌라|마을|맨션|타워|주택|층|파크|드림|푸르지오|자이|래미안/.test(strippedLine);
 
-      if ((hasRegion && (hasRoadOrJibeon || hasBuildingOrApartment)) || (hasRoadOrJibeon && hasBuildingOrApartment)) {
+      if (
+        (hasRegion && (hasRoadOrJibeon || hasBuildingOrApartment)) ||
+        (hasRoadOrJibeon && hasBuildingOrApartment) ||
+        (hasRoadOrJibeon && /\d+/.test(strippedLine) && strippedLine.length >= 10)
+      ) {
         rawDetectedAddress = line;
         remainingText = remainingText.replace(line, ' ');
         break;
@@ -139,7 +144,7 @@ export function parseKoreanOrderMessage(rawText: string): ParsedOrderData {
 
   // Fallback: Look inside remaining text for address block if still not found
   if (!rawDetectedAddress) {
-    const regionPattern = `(?:${KOREAN_REGIONS.join('|')})(?:특별시|광역시|특별자치시|도|시)?\\s+[가-힣0-9\\s,.-]+?(?:동|로|길|대로|번지|리|읍|면)(?:\\s+[가-힣0-9\\s()동호층빌라아파트맨션,.-]+)?`;
+    const regionPattern = `(?:${KOREAN_REGIONS.join('|')}|[가-힣]{2,4}시|[가-힣]{2,4}군|[가-힣]{2,4}구)(?:특별시|광역시|특별자치시|도|시)?\\s+[가-힣0-9\\s,.-]+?(?:동|로|길|대로|번지|리|읍|면)(?:\\s+[가-힣0-9\\s()동호층빌라아파트맨션,.-]+)?`;
     const regionRegex = new RegExp(regionPattern, 'i');
     const broadMatch = remainingText.match(regionRegex);
     if (broadMatch) {
@@ -246,6 +251,26 @@ export function parseKoreanOrderMessage(rawText: string): ParsedOrderData {
           }
         }
       }
+
+      // Or detect leading 2-4 hangul word at the beginning of address (e.g. "김현희 김포시...", "홍길동 서울시...")
+      if (!result.customerName) {
+        const leadingWordMatch = cleanAddr.match(/^([가-힣]{2,4})(?:님|고객|귀하)?[\s/|,\-]+/);
+        if (leadingWordMatch) {
+          const candidate = leadingWordMatch[1];
+          const restAfterCandidate = cleanAddr.slice(leadingWordMatch[0].length).trim();
+          const followedByAddress =
+            KOREAN_REGIONS.some((r) => restAfterCandidate.startsWith(r) || restAfterCandidate.includes(r)) ||
+            /(?:시|군|구|로|길|대로|읍|면)(?:[\s0-9,.-]|$)/.test(restAfterCandidate);
+
+          if (!NON_NAME_WORDS.has(candidate) && !KOREAN_REGIONS.includes(candidate)) {
+            const isForbiddenSuffix = /(시|군|구|읍|면|리|로|길|호)$/.test(candidate) || (candidate.endsWith('동') && !followedByAddress);
+            if (!isForbiddenSuffix) {
+              result.customerName = candidate;
+              cleanAddr = restAfterCandidate;
+            }
+          }
+        }
+      }
     }
 
     // Strip any leading or trailing delimiters (e.g. /, |, ,, -, ., brackets)
@@ -317,4 +342,126 @@ function cleanAddressAndExtractMeta(addr: string): {
   cleaned = cleaned.replace(/\s+/g, ' ');
 
   return { address: cleaned, extractedMemo, extractedPostalCode };
+}
+
+/**
+ * Splits freeform text containing multiple Korean orders into individual order chunks.
+ */
+function splitIntoOrderChunks(rawText: string): string[] {
+  const trimmed = rawText.trim();
+  if (!trimmed) return [];
+
+  // 1. Explicit dividers (e.g. ---, ===, ___, ***)
+  const dividerSplit = trimmed.split(/\r?\n\s*[-=_*]{3,}\s*\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (dividerSplit.length >= 2) {
+    return dividerSplit;
+  }
+
+  // 2. Numbered list markers: 1. 2. 3. or [1] [2] or 1) 2) or 주문1:, 받는분1:
+  const numberedSplit = trimmed.split(/(?:^|\r?\n)\s*(?:(?:주문|받는분|배송지)\s*\d+[:\.]?|\[\s*(?:주문\s*)?\d+\s*\]|\(?\d+\)[\.\s]|(?:[0-9]+)[\.\)])\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (numberedSplit.length >= 2) {
+    return numberedSplit;
+  }
+
+  // 3. Blank line separated blocks (e.g. \n\n)
+  const blankLineSplit = trimmed.split(/\r?\n\s*\r?\n+/).map((s) => s.trim()).filter(Boolean);
+  if (blankLineSplit.length >= 2) {
+    const phonePattern = /(?:01[016789]|02|0[3-6][1-5])[-.\s]?\d{3,4}[-.\s]?\d{4}/;
+    const roadPattern = /(?:시|군|구|읍|면|동|리|로|길|대로)\b|\d+동|\d+호|아파트|빌라/;
+    const validCandidateCount = blankLineSplit.filter((chunk) => {
+      return phonePattern.test(chunk) || roadPattern.test(chunk);
+    }).length;
+
+    if (validCandidateCount >= 2) {
+      return blankLineSplit;
+    }
+  }
+
+  // 4. Consecutive lines where multiple phone numbers exist (without blank lines)
+  const phoneRegex = /(?:01[016789]|02|0[3-6][1-5])[-.\s]?\d{3,4}[-.\s]?\d{4}/g;
+  const phones = trimmed.match(phoneRegex) || [];
+  if (phones.length >= 2) {
+    const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const chunks: string[] = [];
+    let currentChunkLines: string[] = [];
+    let currentChunkHasPhone = false;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const singlePhoneRegex = /(?:01[016789]|02|0[3-6][1-5])[-.\s]?\d{3,4}[-.\s]?\d{4}/;
+      const lineHasPhone = singlePhoneRegex.test(line);
+
+      // Start new chunk if:
+      // Current chunk already has a phone, AND current line is a 2-4 hangul name or starts with a name/order label
+      const cleanLineForName = line.replace(/님|고객|귀하/g, '').trim();
+      const isNewNameCandidate = /^[가-힣]{2,4}$/.test(cleanLineForName) && !NON_NAME_WORDS.has(cleanLineForName);
+      const isExplicitLabel = /^(?:이름|성함|받는분|수령인|고객명|주문)\s*[:：]/i.test(line);
+
+      if (
+        currentChunkLines.length > 0 &&
+        currentChunkHasPhone &&
+        (isNewNameCandidate || isExplicitLabel || (lineHasPhone && !lines[i - 1]?.match(/^[가-힣]{2,4}$/)))
+      ) {
+        chunks.push(currentChunkLines.join('\n'));
+        currentChunkLines = [line];
+        currentChunkHasPhone = lineHasPhone;
+      } else {
+        currentChunkLines.push(line);
+        if (lineHasPhone) {
+          currentChunkHasPhone = true;
+        }
+      }
+    }
+    if (currentChunkLines.length > 0) {
+      chunks.push(currentChunkLines.join('\n'));
+    }
+
+    if (chunks.length >= 2) {
+      return chunks;
+    }
+  }
+
+  // 5. Line by line if each line is tab-delimited (Excel/spreadsheet copy-paste)
+  const allLines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (allLines.length >= 2 && allLines.filter((l) => l.includes('\t')).length >= 2) {
+    return allLines;
+  }
+
+  return [trimmed];
+}
+
+/**
+ * Parses multiple Korean order messages from pasted freeform text.
+ * Returns an array of ParsedOrderData. If only 1 order is found, returns an array with 1 item.
+ */
+export function parseMultipleKoreanOrderMessages(rawText: string): ParsedOrderData[] {
+  if (!rawText || !rawText.trim()) return [];
+
+  const chunks = splitIntoOrderChunks(rawText);
+  if (chunks.length <= 1) {
+    const single = parseKoreanOrderMessage(rawText);
+    return single.customerName || single.phone || single.address ? [single] : [];
+  }
+
+  const results: ParsedOrderData[] = [];
+  for (const chunk of chunks) {
+    const parsed = parseKoreanOrderMessage(chunk);
+    const hasAddress = Boolean(parsed.address && parsed.address.length >= 5);
+    const hasPhone = Boolean(parsed.phone);
+    const hasName = Boolean(parsed.customerName);
+
+    if (hasAddress || (hasName && hasPhone)) {
+      results.push(parsed);
+    }
+  }
+
+  if (results.length >= 2) {
+    return results;
+  }
+
+  // Fallback to single parse if chunk parsing didn't find at least 2 valid orders
+  const single = parseKoreanOrderMessage(rawText);
+  return single.customerName || single.phone || single.address ? [single] : [];
 }

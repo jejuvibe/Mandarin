@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Sparkles, X, Check, ClipboardCopy, ArrowRight, User, Phone, MapPin, Package, FileText } from 'lucide-react';
-import { parseKoreanOrderMessage } from '../utils/textParser';
+import { Sparkles, X, Check, ClipboardCopy, ArrowRight, User, Phone, MapPin, Package, FileText, Layers } from 'lucide-react';
+import { parseKoreanOrderMessage, parseMultipleKoreanOrderMessages } from '../utils/textParser';
 import { ParsedOrderData } from '../types';
 import { useToast } from './Toast';
 
 interface SmartPasteModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onApplyParsedData: (data: ParsedOrderData) => void;
+  onApplyParsedData: (data: ParsedOrderData, rawText?: string) => void;
 }
 
 export const SmartPasteModal: React.FC<SmartPasteModalProps> = ({
@@ -17,14 +17,18 @@ export const SmartPasteModal: React.FC<SmartPasteModalProps> = ({
 }) => {
   const [rawText, setRawText] = useState('');
   const [parsed, setParsed] = useState<ParsedOrderData>({});
+  const [multiCount, setMultiCount] = useState<number>(0);
   const { showToast } = useToast();
 
   useEffect(() => {
     if (rawText.trim()) {
-      const result = parseKoreanOrderMessage(rawText);
+      const multi = parseMultipleKoreanOrderMessages(rawText);
+      setMultiCount(multi.length);
+      const result = multi.length > 0 ? multi[0] : parseKoreanOrderMessage(rawText);
       setParsed(result);
     } else {
       setParsed({});
+      setMultiCount(0);
     }
   }, [rawText]);
 
@@ -47,12 +51,16 @@ export const SmartPasteModal: React.FC<SmartPasteModalProps> = ({
   };
 
   const handleApply = () => {
-    if (!parsed.customerName && !parsed.phone && !parsed.address) {
+    if (!parsed.customerName && !parsed.phone && !parsed.address && multiCount === 0) {
       showToast('분석된 정보가 없습니다. 텍스트를 입력해 주세요.', 'error');
       return;
     }
-    onApplyParsedData(parsed);
-    showToast('주문서에 자동 입력되었습니다!', 'success');
+    onApplyParsedData(parsed, rawText);
+    if (multiCount >= 2) {
+      showToast(`다중 주문 ${multiCount}건 검토 화면으로 이동합니다!`, 'success');
+    } else {
+      showToast('주문서에 자동 입력되었습니다!', 'success');
+    }
     onClose();
   };
 
@@ -264,8 +272,17 @@ export const SmartPasteModal: React.FC<SmartPasteModalProps> = ({
             onClick={handleApply}
             className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#1b1430] hover:bg-[#2c224d] active:scale-[0.98] rounded-xl shadow-sm transition-all"
           >
-            <Check className="w-4 h-4 text-[#62a4bc]" />
-            주문서에 자동 입력하기
+            {multiCount >= 2 ? (
+              <>
+                <Layers className="w-4 h-4 text-emerald-400" />
+                다중 주문 {multiCount}건 일괄 검토로 이동
+              </>
+            ) : (
+              <>
+                <Check className="w-4 h-4 text-[#62a4bc]" />
+                주문서에 자동 입력하기
+              </>
+            )}
             <ArrowRight className="w-4 h-4 ml-0.5" />
           </button>
         </div>
