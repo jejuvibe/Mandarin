@@ -77,7 +77,7 @@ export const OrderList: React.FC<OrderListProps> = ({
 
   // Bulk copy only orders that are in 'order_received' status (User requirement)
   const handleBulkCopy = async () => {
-    const targetOrders = filteredOrders.filter(
+    const targetOrders = sortedOrders.filter(
       (o) => o.status === 'order_received' || o.status === 'preparing' || o.status === 'in_transit'
     );
 
@@ -95,10 +95,10 @@ export const OrderList: React.FC<OrderListProps> = ({
 
   // Export Excel: Target courier-ready orders (or current filtered orders)
   const handleExportExcel = () => {
-    const targetOrders = filteredOrders.filter(
+    const targetOrders = sortedOrders.filter(
       (o) => o.status === 'order_received' || o.status === 'preparing' || o.status === 'in_transit'
     );
-    const finalOrders = targetOrders.length > 0 ? targetOrders : filteredOrders;
+    const finalOrders = targetOrders.length > 0 ? targetOrders : sortedOrders;
 
     if (finalOrders.length === 0) {
       showToast('엑셀로 다운로드할 주문 내역이 없습니다.', 'info');
@@ -114,7 +114,8 @@ export const OrderList: React.FC<OrderListProps> = ({
   // Sort orders:
   // 1. Uncompleted/Pending dispatch orders (status !== 'delivered') float to the TOP.
   // 2. Completed/Delivered orders (status === 'delivered') sink to the BOTTOM.
-  // 3. Within each group, sort by date (dispatchDate or createdAt) descending.
+  // 3. Within uncompleted orders: Strictly maintain the EXACT order they were entered into 주문 접수 (no random scrambling or dispatchDate overriding).
+  // 4. Within completed orders: Sort by most recent dispatch/creation date descending.
   const sortedOrders = [...filteredOrders].sort((a, b) => {
     const aDelivered = a.status === 'delivered';
     const bDelivered = b.status === 'delivered';
@@ -122,12 +123,14 @@ export const OrderList: React.FC<OrderListProps> = ({
     if (!aDelivered && bDelivered) return -1;
     if (aDelivered && !bDelivered) return 1;
 
-    const dateA = a.dispatchDate || a.createdAt || '';
-    const dateB = b.dispatchDate || b.createdAt || '';
-    if (dateA !== dateB) {
+    if (aDelivered && bDelivered) {
+      const dateA = a.dispatchDate || a.createdAt || '';
+      const dateB = b.dispatchDate || b.createdAt || '';
       return dateB.localeCompare(dateA);
     }
-    return (b.id || '').localeCompare(a.id || '');
+
+    // Uncompleted orders: preserve the exact entry order from filteredOrders
+    return 0;
   });
 
   return (

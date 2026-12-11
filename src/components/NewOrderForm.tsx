@@ -346,11 +346,14 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
 
     const now = new Date();
     const datePrefix = now.toISOString().slice(0, 10).replace(/-/g, '');
+    const timePrefix = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+    const baseTimeMs = now.getTime();
+
     const createdOrders: Order[] = selected.map((d, index) => {
       const orderItems: OrderItem[] = [];
       if (d.qty10kg > 0) {
         orderItems.push({
-          id: `ITEM-10-${Date.now()}-${index}`,
+          id: `ITEM-10-${baseTimeMs}-${index}`,
           type: '10kg',
           name: '10kg',
           quantity: d.qty10kg,
@@ -359,7 +362,7 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
       }
       if (d.qty5kg > 0) {
         orderItems.push({
-          id: `ITEM-5-${Date.now()}-${index}`,
+          id: `ITEM-5-${baseTimeMs}-${index}`,
           type: '5kg',
           name: '노지 감귤 5kg',
           quantity: d.qty5kg,
@@ -373,10 +376,13 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
       const orderShipping = orderBoxes * settings.pricing.defaultShippingCost;
       const orderProfit = orderAmount - orderBoxCost - orderShipping;
 
-      const timestamp = new Date(now.getTime() - index * 1000).toISOString().replace('T', ' ').slice(0, 16);
+      // Keep index 0 as newest in batch with second precision so any descending sort retains 1st, 2nd, 3rd sequence
+      const orderDate = new Date(baseTimeMs - index * 1000);
+      const timestamp = orderDate.toISOString().replace('T', ' ').slice(0, 19);
+      const seqStr = String(index + 1).padStart(3, '0');
 
       return {
-        id: `ORD-${datePrefix}-${Math.floor(100 + Math.random() * 900)}`,
+        id: `ORD-${datePrefix}-${timePrefix}-${seqStr}`,
         createdAt: timestamp,
         customerName: d.customerName.trim(),
         phone: d.phone.trim(),
@@ -491,9 +497,13 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
       });
     }
 
+    const nowSingle = new Date();
+    const datePrefixSingle = nowSingle.toISOString().slice(0, 10).replace(/-/g, '');
+    const timePrefixSingle = `${String(nowSingle.getHours()).padStart(2, '0')}${String(nowSingle.getMinutes()).padStart(2, '0')}${String(nowSingle.getSeconds()).padStart(2, '0')}`;
+
     const newOrder: Order = {
-      id: editingOrder ? editingOrder.id : `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`,
-      createdAt: editingOrder ? editingOrder.createdAt : new Date().toISOString().replace('T', ' ').slice(0, 16),
+      id: editingOrder ? editingOrder.id : `ORD-${datePrefixSingle}-${timePrefixSingle}-${Math.floor(100 + Math.random() * 900)}`,
+      createdAt: editingOrder ? editingOrder.createdAt : nowSingle.toISOString().replace('T', ' ').slice(0, 19),
       customerName: customerName.trim(),
       phone: phone.trim(),
       address: address.trim(),
