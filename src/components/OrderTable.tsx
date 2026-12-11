@@ -201,13 +201,13 @@ export const OrderTable: React.FC<OrderTableProps> = ({
                     <div className="flex items-start gap-1.5">
                       <span
                         className="line-clamp-2 leading-relaxed text-slate-700 select-all break-keep"
-                        title={cleanAddressForCourier(order.address, order.customerName, order.phone)}
+                        title={order.address}
                       >
-                        {cleanAddressForCourier(order.address, order.customerName, order.phone)}
+                        {order.address}
                       </span>
                       <button
                         type="button"
-                        onClick={(e) => handleCellCopy(e, cleanAddressForCourier(order.address, order.customerName, order.phone), `addr-${order.id}`, '주소가')}
+                        onClick={(e) => handleCellCopy(e, order.address, `addr-${order.id}`, '주소가')}
                         className="text-[10px] p-0.5 mt-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 transition-colors inline-flex items-center shadow-2xs shrink-0"
                         title="주소 복사"
                       >

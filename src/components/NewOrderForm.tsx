@@ -60,14 +60,35 @@ export const NewOrderForm: React.FC<NewOrderFormProps> = ({
   );
 
   useEffect(() => {
-    if (initialCustomer && !editingOrder) {
+    if (editingOrder) {
+      setCustomerName(editingOrder.customerName || '');
+      setPhone(editingOrder.phone || '');
+      setAddress(editingOrder.address || '');
+      setPostalCode(editingOrder.postalCode || '');
+      setMemo(editingOrder.memo || '');
+      setStatus(editingOrder.status);
+      setDispatchDate(editingOrder.dispatchDate || getDefaultDispatchDate());
+      setCarrier(editingOrder.carrier || settings.defaultCarrier || 'CJ대한통운');
+      setTrackingNumber(editingOrder.trackingNumber || '');
+      setIsPaid(editingOrder.isPaid);
+      const item10 = editingOrder.items.find((i) => i.type === '10kg');
+      const item5 = editingOrder.items.find((i) => i.type === '5kg');
+      setQty10kg(item10 ? item10.quantity : 0);
+      setQty5kg(item5 ? item5.quantity : 0);
+      if (item10) setUnitPrice10kg(item10.unitPrice);
+      if (item5) setUnitPrice5kg(item5.unitPrice);
+      setShippingCost(editingOrder.shippingCost);
+      setRawPastedText('');
+      setMultiOrders([]);
+      setParsedSummary('');
+    } else if (initialCustomer) {
       setCustomerName(initialCustomer.name || '');
       setPhone(initialCustomer.phone || '');
       setAddress(initialCustomer.address || '');
       setPostalCode(initialCustomer.postalCode || '');
       if (initialCustomer.notes) setMemo(initialCustomer.notes);
     }
-  }, [initialCustomer, editingOrder]);
+  }, [editingOrder, initialCustomer, settings.defaultCarrier]);
 
   // Products: 10kg and 5kg with prices remembered from settings or order
   const [qty10kg, setQty10kg] = useState<number>(() => {

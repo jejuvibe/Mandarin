@@ -191,17 +191,24 @@ function TangerineAppContent() {
     savedOrder: Order,
     updatedPricing?: { price5kg: number; price10kg: number }
   ) => {
-    // 1. Update orders list (replace or prepend)
-    const nextOrders = (() => {
-      const idx = orders.findIndex((o) => o.id === savedOrder.id);
+    // 1. Update orders list (replace by ID or prepend)
+    let nextOrders: Order[] = [];
+    setOrders((prev) => {
+      const idx = prev.findIndex((o) => o.id === savedOrder.id);
       if (idx >= 0) {
-        const copy = [...orders];
+        const copy = [...prev];
         copy[idx] = savedOrder;
-        return copy;
+        nextOrders = copy;
+      } else {
+        nextOrders = [savedOrder, ...prev];
       }
-      return [savedOrder, ...orders];
-    })();
-    setOrders(nextOrders);
+      try {
+        localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(nextOrders));
+      } catch (e) {
+        console.error('Failed to save orders to localStorage', e);
+      }
+      return nextOrders;
+    });
 
     // Sync order to Firebase if configured
     if (isFirebaseConfigured()) {
@@ -631,6 +638,7 @@ function TangerineAppContent() {
             orders={orders}
             settings={settings}
             onEditOrder={(order) => {
+              setSelectedCustomerForOrder(null);
               setEditingOrder(order);
               setCurrentTab('new-order');
             }}
@@ -652,6 +660,7 @@ function TangerineAppContent() {
 
         {currentTab === 'new-order' && (
           <NewOrderForm
+            key={editingOrder ? `edit-${editingOrder.id}` : 'new-order'}
             settings={settings}
             customers={customers}
             editingOrder={editingOrder}
